@@ -396,7 +396,7 @@ describe("AFK: ações e pausa", () => {
     afk.stop();
   });
 
-  it("27 na sala não kicka AFK; no 28 kicka o mais longe do pick só depois de 5 min", () => {
+  it("27 na sala não kicka AFK; no 28 kicka o mais longe do pick só depois de 5 min e sempre com avisos de 1 min e 15s", () => {
     const { room, players } = afkSetup(26);
     const afk = createAfkTracker(room);
     const t0 = 1_000_000;
@@ -418,6 +418,26 @@ describe("AFK: ações e pausa", () => {
     afk.ensureReserveSlots(t0 + 60_000);
     assert.equal(room.kicks.length, 0, "no 28 ainda tem 5 min de graça");
 
+    afk.ensureReserveSlots(t0 + 4 * 60_000);
+    assert.equal(room.kicks.length, 0);
+    assert.equal(
+      room.announcements.filter((a) => a.to === 22 && /falta 1 min/i.test(a.msg)).length,
+      1,
+      "aviso privado de 1 min só para o alvo da fila"
+    );
+    assert.equal(
+      room.announcements.filter((a) => a.to === null && /falta 1 min/i.test(a.msg)).length,
+      0
+    );
+
+    afk.ensureReserveSlots(t0 + 4 * 60_000 + 45_000);
+    assert.equal(room.kicks.length, 0);
+    assert.equal(
+      room.announcements.filter((a) => a.to === 22 && /faltam 15s/i.test(a.msg)).length,
+      1,
+      "aviso privado de 15s só para o alvo"
+    );
+
     afk.ensureReserveSlots(later);
     assert.deepEqual(room.kicks.map((k) => k.id), [22], "no 28 depois de 5 min sai o mais longe do pick");
     assert.equal(players.length, 27);
@@ -426,7 +446,19 @@ describe("AFK: ações e pausa", () => {
 
     players.push({ id: 29, name: "P29", team: 0, auth: "a29" });
     afk.ensureReserveSlots(later);
-    assert.deepEqual(room.kicks.map((k) => k.id), [22, 21], "próximo join kicka o próximo mais longe");
+    assert.deepEqual(room.kicks.map((k) => k.id), [22], "não kicka P21 no susto");
+    assert.equal(
+      room.announcements.filter((a) => a.to === 21 && /falta 1 min/i.test(a.msg)).length,
+      1
+    );
+    afk.ensureReserveSlots(later + 45_000);
+    assert.deepEqual(room.kicks.map((k) => k.id), [22]);
+    assert.equal(
+      room.announcements.filter((a) => a.to === 21 && /faltam 15s/i.test(a.msg)).length,
+      1
+    );
+    afk.ensureReserveSlots(later + 60_000);
+    assert.deepEqual(room.kicks.map((k) => k.id), [22, 21], "após 1 min sai o próximo mais longe");
     assert.equal(players.length, 27);
 
     afk.stop();
@@ -448,13 +480,17 @@ describe("AFK: ações e pausa", () => {
     players.push({ id: 27, name: "P27", team: 0, auth: "a27" });
     players.push({ id: 28, name: "P28", team: 0, auth: "a28" });
     afk.ensureReserveSlots(later);
-    assert.deepEqual(leftover.map((k) => k.id), [22], "28 na sala: 1 kick");
-    afk.ensureReserveSlots(later);
+    assert.deepEqual(leftover.map((k) => k.id), [], "28 na sala: inicia aviso de 1 min para P22");
+    afk.ensureReserveSlots(later + 60_000);
+    assert.deepEqual(leftover.map((k) => k.id), [22], "após 1 min: 1 kick");
+    afk.ensureReserveSlots(later + 60_000);
     assert.deepEqual(leftover.map((k) => k.id), [22], "ainda na lista: não kicka de novo");
 
     players.push({ id: 29, name: "P29", team: 0, auth: "a29" });
     players.push({ id: 30, name: "P30", team: 0, auth: "a30" });
-    afk.ensureReserveSlots(later);
+    afk.ensureReserveSlots(later + 60_000);
+    assert.deepEqual(leftover.map((k) => k.id), [22], "30 na sala: inicia aviso de 1 min para P21 e P20");
+    afk.ensureReserveSlots(later + 120_000);
     assert.deepEqual(leftover.map((k) => k.id), [22, 21, 20], "30 na sala: mais 2 (excesso 3 no total)");
     afk.stop();
   });
@@ -469,17 +505,54 @@ describe("AFK: ações e pausa", () => {
     afk.stop();
   });
 
-  it("AFK há 20 min toma kick mesmo com a sala folgada", () => {
+  it("AFK há 20 min recebe avisos privados em 1 min e 15s e toma kick aos 20 min", () => {
     const { room, players } = afkSetup(4);
     const afk = createAfkTracker(room);
     const t0 = 5_000_000;
     const p = players[0];
+    const other = players[1];
     afk.setAfk(p, true, t0);
+
+    afk.ensureReserveSlots(t0 + 18 * 60 * 1000 + 59 * 1000);
+    assert.equal(room.announcements.filter((a) => /falta 1 min|faltam 15s/i.test(a.msg)).length, 0);
+
     afk.ensureReserveSlots(t0 + 19 * 60 * 1000);
     assert.equal(room.kicks.length, 0);
+    const w1m = room.announcements.filter((a) => /falta 1 min/i.test(a.msg));
+    assert.equal(w1m.length, 1);
+    assert.equal(w1m[0].to, p.id);
+
+    afk.ensureReserveSlots(t0 + 19 * 60 * 1000 + 45 * 1000);
+    assert.equal(room.kicks.length, 0);
+    const w15 = room.announcements.filter((a) => /faltam 15s/i.test(a.msg));
+    assert.equal(w15.length, 1);
+    assert.equal(w15[0].to, p.id);
+    assert.equal(room.announcements.filter((a) => a.to === other.id).length, 0);
+
     afk.ensureReserveSlots(t0 + config.afkMaxMs);
     assert.deepEqual(room.kicks.map((k) => k.id), [p.id]);
     assert.equal(afk.isAfk(p.id), false);
+    afk.stop();
+  });
+
+  it("sala cheia abaixo de 28 antes do 1 min cancela a contagem de kick por reserva", () => {
+    const { room, players } = afkSetup(27);
+    const afk = createAfkTracker(room);
+    const t0 = 7_000_000;
+    const p = players.find((x) => x.id === 22);
+    afk.setAfk(p, true, t0);
+
+    const tFull = t0 + config.afkSpecGraceMs + 10_000;
+    players.push({ id: 28, name: "P28", team: 0, auth: "a28" });
+    afk.ensureReserveSlots(tFull);
+    assert.equal(room.kicks.length, 0);
+    assert.equal(room.announcements.filter((a) => a.to === 22 && /falta 1 min/i.test(a.msg)).length, 1);
+
+    players.pop();
+    afk.ensureReserveSlots(tFull + 30_000);
+    afk.ensureReserveSlots(tFull + 70_000);
+    assert.equal(room.kicks.length, 0);
+    assert.equal(afk.isAfk(22), true);
     afk.stop();
   });
 

@@ -13,6 +13,8 @@ function shouldCountAutoAfk(players) {
 /** Haxball: onGameTick = 60 Hz. */
 const TICK_HZ = 60;
 const MS_PER_TICK = 1000 / TICK_HZ;
+const AFK_KICK_WARN_1M_MS = 60 * 1000;
+const AFK_KICK_WARN_15S_MS = 15 * 1000;
 
 function afkRemainSec() {
   const remain = Number(config.afkActionMs) - Number(config.afkWarnMs);
@@ -26,7 +28,7 @@ function afkRemainSec() {
 function createAfkTracker(room, opts = {}) {
   /** @type {Map<number, { lastActive: number, warned: boolean, idleTicks: number }>} */
   const state = new Map();
-  /** @type {Map<number, { since: number, fieldTeam: number }>} */
+  /** @type {Map<number, { since: number, fieldTeam: number, warnedMax1m: boolean, warnedMax15s: boolean, reserveKickAt: number, warnedRes1m: boolean, warnedRes15s: boolean }>} */
   const afks = new Map();
   /** Kick async do Haxball: ainda aparece no getPlayerList até o leave. */
   const pendingKicks = new Set();
@@ -68,8 +70,35 @@ function createAfkTracker(room, opts = {}) {
 
   function markAfk(playerId, at = Date.now(), fieldTeam = 0) {
     if (!afks.has(playerId)) {
-      afks.set(playerId, { since: at, fieldTeam: fieldTeam || 0 });
+      afks.set(playerId, {
+        since: at,
+        fieldTeam: fieldTeam || 0,
+        warnedMax1m: false,
+        warnedMax15s: false,
+        reserveKickAt: 0,
+        warnedRes1m: false,
+        warnedRes15s: false,
+      });
     }
+  }
+
+  function clearReserveCountdown(entry) {
+    if (!entry) return;
+    entry.reserveKickAt = 0;
+    entry.warnedRes1m = false;
+    entry.warnedRes15s = false;
+  }
+
+  function sendPrivateKickWarning(p, remainMs, { reserve = false } = {}) {
+    const is15s = remainMs <= AFK_KICK_WARN_15S_MS;
+    const msg = reserve
+      ? is15s
+        ? `⚠️ ${p.name}, sala cheia — faltam 15s para você ser kickado por AFK (!afk para voltar).`
+        : `⚠️ ${p.name}, sala cheia — falta 1 min para você ser kickado por AFK (!afk para voltar).`
+      : is15s
+        ? `⚠️ ${p.name}, faltam 15s para você ser kickado por AFK — digite !afk para voltar.`
+        : `⚠️ ${p.name}, falta 1 min para você ser kickado por AFK — digite !afk para voltar.`;
+    room.sendAnnouncement(msg, p.id, is15s ? 0xe74c3c : 0xf1c40f, "bold", 2);
   }
 
   function fieldTeam(playerId) {
@@ -92,23 +121,45 @@ function createAfkTracker(room, opts = {}) {
     return humans().filter((p) => !pendingKicks.has(p.id));
   }
 
-  /** Specs ativos primeiro; AFK no fim da fila. O último da lista é o mais longe do pick. */
-  function eligibleAfksFurthestFromPick(wallNow) {
+  /**
+   * Candidatos AFK para liberar vaga (sala 28+):
+   * 1) Quem já está em contagem regressiva ativa (evita resetar aviso de quem já vai sair).
+   * 2) Quem já cumpriu a carência de 5 min (do mais longe do pick pro mais perto).
+   * 3) Quem ainda está na carência (mais perto de fechar os 5 min; empate → mais longe do pick).
+   */
+  function reserveCandidates(wallNow) {
     const grace = Number(config.afkSpecGraceMs) || 5 * 60 * 1000;
     const list = humans();
     const specs = list.filter((p) => p.team === 0);
     const afkSpecs = specs.filter((p) => afks.has(p.id) && !pendingKicks.has(p.id));
     const fieldAfks = list.filter((p) => p.team !== 0 && afks.has(p.id) && !pendingKicks.has(p.id));
     const queue = [...afkSpecs, ...fieldAfks];
-    const eligible = [];
-    for (let i = queue.length - 1; i >= 0; i--) {
+    const items = [];
+    for (let i = queue.length - 1, dist = 0; i >= 0; i--, dist++) {
       const p = queue[i];
       const entry = afks.get(p.id);
       if (!entry) continue;
-      if (wallNow - entry.since < grace) continue;
-      eligible.push(p);
+      items.push({
+        player: p,
+        entry,
+        dist,
+        graceDone: wallNow - entry.since >= grace,
+      });
     }
-    return eligible;
+    items.sort((a, b) => {
+      const aActive = a.entry.reserveKickAt > 0 ? 1 : 0;
+      const bActive = b.entry.reserveKickAt > 0 ? 1 : 0;
+      if (aActive !== bActive) return bActive - aActive;
+      if (aActive && a.entry.reserveKickAt !== b.entry.reserveKickAt) {
+        return a.entry.reserveKickAt - b.entry.reserveKickAt;
+      }
+      if (a.graceDone !== b.graceDone) return a.graceDone ? -1 : 1;
+      if (!a.graceDone && a.entry.since !== b.entry.since) {
+        return a.entry.since - b.entry.since;
+      }
+      return a.dist - b.dist;
+    });
+    return items.map((item) => item.player);
   }
 
   function kickAfkForReserve(p) {
@@ -128,11 +179,25 @@ function createAfkTracker(room, opts = {}) {
 
   function kickExpiredAfks(wallNow) {
     const maxMs = Number(config.afkMaxMs) || 20 * 60 * 1000;
-    const due = humans().filter((p) => {
-      if (pendingKicks.has(p.id)) return false;
+    const due = [];
+    for (const p of humans()) {
+      if (pendingKicks.has(p.id)) continue;
       const entry = afks.get(p.id);
-      return entry && wallNow - entry.since >= maxMs;
-    });
+      if (!entry) continue;
+      const remain = entry.since + maxMs - wallNow;
+      if (remain <= 0) {
+        due.push(p);
+        continue;
+      }
+      if (remain <= AFK_KICK_WARN_15S_MS && !entry.warnedMax15s) {
+        entry.warnedMax15s = true;
+        entry.warnedMax1m = true;
+        sendPrivateKickWarning(p, remain, { reserve: false });
+      } else if (remain <= AFK_KICK_WARN_1M_MS && !entry.warnedMax1m) {
+        entry.warnedMax1m = true;
+        sendPrivateKickWarning(p, remain, { reserve: false });
+      }
+    }
     for (const p of due) {
       pendingKicks.add(p.id);
       onStateChange?.({ type: "kick", player: p, previousTeam: p.team });
@@ -152,10 +217,46 @@ function createAfkTracker(room, opts = {}) {
   function ensureReserveSlots(wallNow = Date.now()) {
     kickExpiredAfks(wallNow);
     const kickAt = Number(config.afkSpecKickAt) || 28;
+    const grace = Number(config.afkSpecGraceMs) || 5 * 60 * 1000;
+    const maxMs = Number(config.afkMaxMs) || 20 * 60 * 1000;
     const overflow = countedHumans().length - (kickAt - 1);
-    if (overflow <= 0) return;
-    const toKick = eligibleAfksFurthestFromPick(wallNow).slice(0, overflow);
-    for (const p of toKick) kickAfkForReserve(p);
+    if (overflow <= 0) {
+      for (const entry of afks.values()) clearReserveCountdown(entry);
+      return;
+    }
+
+    const candidates = reserveCandidates(wallNow);
+    const targets = candidates.slice(0, overflow);
+    const targetIds = new Set(targets.map((p) => p.id));
+    for (const [id, entry] of afks.entries()) {
+      if (!targetIds.has(id)) clearReserveCountdown(entry);
+    }
+
+    for (const p of targets) {
+      const entry = afks.get(p.id);
+      if (!entry || pendingKicks.has(p.id)) continue;
+      if (!entry.reserveKickAt) {
+        const graceDeadline = entry.since + grace;
+        // Sempre garante pelo menos 1 min de aviso (1 min + 15s) antes do kick por sala cheia.
+        entry.reserveKickAt = Math.max(graceDeadline, wallNow + AFK_KICK_WARN_1M_MS);
+      }
+      const remain = entry.reserveKickAt - wallNow;
+      if (remain <= 0) {
+        kickAfkForReserve(p);
+        continue;
+      }
+      // Se o limite de 20 min vence antes, evita duplicar aviso com o de sala cheia.
+      if (entry.since + maxMs <= entry.reserveKickAt) continue;
+
+      if (remain <= AFK_KICK_WARN_15S_MS && !entry.warnedRes15s) {
+        entry.warnedRes15s = true;
+        entry.warnedRes1m = true;
+        if (!entry.warnedMax15s) sendPrivateKickWarning(p, remain, { reserve: true });
+      } else if (remain <= AFK_KICK_WARN_1M_MS && !entry.warnedRes1m) {
+        entry.warnedRes1m = true;
+        if (!entry.warnedMax1m) sendPrivateKickWarning(p, remain, { reserve: true });
+      }
+    }
   }
 
   function setAfk(player, on, at = Date.now()) {
