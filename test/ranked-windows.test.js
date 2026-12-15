@@ -6,6 +6,7 @@ const {
   upcomingMessage,
   startedMessage,
   rankedChatHead,
+  challengerChatPaint,
   formatTop5,
   createRankedAnnouncer,
 } = require("../src/room/rankedWindows");
@@ -56,6 +57,16 @@ describe("janelas ranqueadas", () => {
       formatTop5([{ nick: "rato", rankTier: "CHALLENGER", elo: 3240 }]),
       "Top 5\n[🟥DESAFIANTE] rato · 3240"
     );
+  });
+
+  it("desafiante escreve em dourado e negrito só na ranqueada", () => {
+    assert.deepEqual(challengerChatPaint({ live: true, linked: true, rankTier: "CHALLENGER" }), {
+      color: 0xf5c400,
+      style: "bold",
+    });
+    assert.equal(challengerChatPaint({ live: false, linked: true, rankTier: "CHALLENGER" }), null);
+    assert.equal(challengerChatPaint({ live: true, linked: true, rankTier: "MASTER" }), null);
+    assert.equal(challengerChatPaint({ live: true, linked: false, rankTier: "CHALLENGER" }), null);
   });
 
   it("busca o top 15 min antes e anuncia junto quando abre", async () => {

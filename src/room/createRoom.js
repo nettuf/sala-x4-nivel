@@ -1715,8 +1715,8 @@ function createRoom(HBInit) {
       }
     }
 
-    const { line, color } = commands.formatPlayerChat(who, message);
-    room.sendAnnouncement(line, null, color, "normal", 1);
+    const { line, color, style } = commands.formatPlayerChat(who, message);
+    room.sendAnnouncement(line, null, color, style || "normal", 1);
     chatLog.push({ nick: who.name, text: message, kind: "chat" });
     const baleio = commands.maybeBaleioChat(message);
     if (baleio) {

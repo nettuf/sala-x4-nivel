@@ -116,6 +116,12 @@ function rankedChatHead({ linked, rankTier, siteEmblem, storeEmoji } = {}) {
   return head;
 }
 
+function challengerChatPaint({ live, linked, rankTier } = {}) {
+  if (!live || linked !== true) return null;
+  if (String(rankTier || "").trim().toUpperCase() !== "CHALLENGER") return null;
+  return { color: 0xf5c400, style: "bold" };
+}
+
 function formatTop5(players) {
   const lines = ["Top 5"];
   for (const player of (players || []).slice(0, 5)) {
@@ -268,6 +274,7 @@ module.exports = {
   joinMessage,
   rankedMark,
   rankedChatHead,
+  challengerChatPaint,
   formatTop5,
   createRankedAnnouncer,
 };

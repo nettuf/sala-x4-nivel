@@ -23,7 +23,7 @@ const { formatCurrentStreak, formatBestStreak, formatTopStreaks } = require("../
 const { formatBetLine, formatViadoLine, pickTeaseLine, pickPraiseLine, resolveTeaseTarget } = require("../room/bet");
 const { normalizeLinkCode, linkHaxballAuth } = require("../haxbook/authLink");
 const { fetchPlayerSiteStatus } = require("../haxbook/playerStatus");
-const { rankedChatHead } = require("../room/rankedWindows");
+const { rankedChatHead, challengerChatPaint } = require("../room/rankedWindows");
 const {
   redeemStoreCode,
   liveStoreEffects,
@@ -697,15 +697,25 @@ function createCommandHandler(room, ctx) {
     const title = displayTitle(player, ensureTitlesMap().get(player.id));
     const live = room.getPlayerList().find((p) => p.id === player.id);
     const team = live?.team ?? player.team;
+    const auth = resolveAuth(player);
+    const siteRow = auth ? ensureSiteStatusMap().get(auth) : null;
+    const paint = challengerChatPaint({
+      live: typeof ctx.rankedLive === "function" && ctx.rankedLive(),
+      linked: siteRow?.linked === true,
+      rankTier: siteRow?.rankTier,
+    });
     return {
       line: `${chatSpeaker(player, title)}: ${formatChatBody(title, message)}`,
-      color: chatColor(
-        title,
-        team,
-        siteTitleFor(player),
-        eloTitleFor(player),
-        parseStoreColor(storeEffectsFor(player)?.chatColor)
-      ),
+      color: paint
+        ? paint.color
+        : chatColor(
+            title,
+            team,
+            siteTitleFor(player),
+            eloTitleFor(player),
+            parseStoreColor(storeEffectsFor(player)?.chatColor)
+          ),
+      style: paint ? paint.style : "normal",
     };
   }
 
