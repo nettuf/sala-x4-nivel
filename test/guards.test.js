@@ -6,6 +6,7 @@ const {
   sameIpPlayers,
   evaluateJoin,
   applyJoinGuards,
+  isHaxballAdNick,
 } = require("../src/room/joinGuards");
 const { createAfkTracker, shouldCountAutoAfk } = require("../src/room/afk");
 const config = require("../src/config");
@@ -19,8 +20,8 @@ function mockRoom(players) {
     announcements,
     getPlayerList: () => players,
     sendAnnouncement: (msg, to) => announcements.push({ msg, to }),
-    kickPlayer: (id, reason) => {
-      kicks.push({ id, reason });
+    kickPlayer: (id, reason, ban) => {
+      kicks.push({ id, reason, ban: ban === true });
       const i = players.findIndex((p) => p.id === id);
       if (i >= 0) players.splice(i, 1);
     },
@@ -124,6 +125,22 @@ describe("proteções de entrada", () => {
     const room = mockRoom(players);
     assert.equal(applyJoinGuards(room, players[1]), "ok");
     assert.equal(room.kicks.length, 0);
+  });
+
+  it("nick haxball.app toma ban do Haxball", () => {
+    const players = [{ id: 4, name: "https://haxball.app", auth: "bot", conn: "c", team: 0 }];
+    const room = mockRoom(players);
+    assert.equal(applyJoinGuards(room, players[0]), "ad");
+    assert.equal(room.kicks.length, 1);
+    assert.equal(room.kicks[0].id, 4);
+    assert.equal(room.kicks[0].ban, true);
+    assert.match(room.kicks[0].reason, /Propaganda/);
+    assert.equal(isHaxballAdNick("haxball . app"), true);
+    assert.equal(isHaxballAdNick("haxballapp"), true);
+    assert.equal(isHaxballAdNick("HaxBall.APP"), true);
+    assert.equal(isHaxballAdNick("whatsapp haxball"), false);
+    assert.equal(isHaxballAdNick("happy haxball"), false);
+    assert.equal(isHaxballAdNick("Netto"), false);
   });
 
   it("sem auth e conns diferentes passa", () => {
