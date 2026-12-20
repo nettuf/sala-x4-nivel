@@ -83,6 +83,11 @@ describe("uniformes: catálogo e regras puras", () => {
     assert.equal(findKit("jonas").angle, 310);
     assert.equal(findKit("jonas").text, 0xffffff);
     assert.deepEqual(findKit("jonas").colors, [0x000000, 0xc38c00, 0xd39700]);
+    assert.equal(findKit("kok").name, "Koklovers");
+    assert.equal(findKit("kok").angle, 120);
+    assert.equal(findKit("kok").text, 0x000000);
+    assert.deepEqual(findKit("kok").colors, [0xd6edff, 0x93e0ff, 0xd6edff]);
+    assert.equal(findKit("kok").emoji, "☃️");
     assert.equal(findKit("naoexiste"), null);
   });
 
@@ -365,6 +370,7 @@ describe("uniformes: emoji do kit", () => {
       "jalin",
       "jonas",
       "jota",
+      "kok",
       "leao",
       "lionsa",
       "lionsh",
@@ -384,6 +390,7 @@ describe("uniformes: emoji do kit", () => {
       "tulio",
       "whales",
       "zezo",
+    
     ]);
     assert.equal(findKit("baleio").emoji, "🐋");
     assert.equal(findKit("artemis").name, "Artemis FC");

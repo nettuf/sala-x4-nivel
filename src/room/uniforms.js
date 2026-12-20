@@ -266,6 +266,14 @@ const COMMUNITY_KITS = [
     colors: [0x000000, 0x991b08, 0x000000],
     emoji: "👴",
   },
+  {
+    id: "kok",
+    name: "Koklovers",
+    angle: 120,
+    text: 0x000000,
+    colors: [0xd6edff, 0x93e0ff, 0xd6edff],
+    emoji: "☃️",
+  },
 ];
 
 const KITS = [...COLOR_KITS, ...COMMUNITY_KITS];
